@@ -28,6 +28,22 @@ During `0.x` (up to 0.6.0) the **minor** version marked breaking changes.
 
 ## Unreleased
 
+## 1.0.0-rc.2 — 2026-11-28
+
+Build and supply-chain fixes only. The library API, wire formats, routes, configuration and CLI
+are unchanged from rc.1, so the API freeze (D-058) is unaffected.
+
+**Fixed**
+- **Windows release build.** `.cargo/config.toml` was committed with an absolute path to one
+  user's `rust-lld.exe`, so any other Windows build, including the `x86_64-pc-windows-msvc` job
+  in `release.yml`, would have failed at link time. The file is now in `.gitignore` and stays a
+  local setting; `Methodology.md` D-008 shows how to create it on a machine that needs it.
+- **`cargo deny` was failing.** RustSec published RUSTSEC-2026-0543 (chrono unmaintained; no CVE).
+  It is listed in `deny.toml` with its reason; chrono comes in directly and through ephemerust,
+  sgp4 and spacepackets. RUSTSEC-2026-0486 (rustix 1.1.5, unsound xattr functions; reached only
+  through dev-dependencies) is fixed by updating rustix to 1.1.6.
+- `fuzz/Cargo.lock` brought up to date with the workspace (it predated `memory-stats`).
+
 ## 1.0.0-rc.1 — 2026-11-07
 
 Evidence and release candidate (Tranche 5 of the 1.0 plan, **D-054** to **D-058**). The API is
