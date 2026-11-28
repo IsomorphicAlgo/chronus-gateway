@@ -6,6 +6,10 @@
 AGENTS.md
 agents.md
 
+# Machine-specific Cargo settings (Methodology D-008): the Windows linker override lives here on the
+# owner's machine only, so CI, the release runners and other contributors use their default linker.
+/.cargo/config.toml
+
 # Local environment / secrets (do not commit)
 .env
 .env.*

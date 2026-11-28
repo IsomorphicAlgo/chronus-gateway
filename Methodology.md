@@ -111,6 +111,19 @@ requires admin. **Scope:** affects only the Windows MSVC target; non-Windows bui
 **Brittleness:** the absolute path embeds `stable-x86_64-pc-windows-msvc`, which is stable across
 `rustup update` (only changes if a specific toolchain version is pinned — see D-006). Update the
 path if that changes.
+**Amended in 1.0.0-rc.2:** the file is no longer committed. A committed absolute path to one
+user's toolchain breaks every other Windows build, including the `x86_64-pc-windows-msvc` job in
+`release.yml`, which would have failed at link time on the first tag. `.cargo/config.toml` is now
+in `.gitignore` and stays on the owner's machine. On a machine with the same `link.exe`
+restriction, create it locally:
+
+```toml
+[target.x86_64-pc-windows-msvc]
+linker = "C:\\Users\\<you>\\.rustup\\toolchains\\stable-x86_64-pc-windows-msvc\\lib\\rustlib\\x86_64-pc-windows-msvc\\bin\\rust-lld.exe"
+rustflags = ["-C", "linker-flavor=lld-link"]
+```
+
+Cargo reads it from the repository's `.cargo/` folder or from `%USERPROFILE%\.cargo\config.toml`.
 
 ### D-009 — Ingestion frame type and backpressure (Milestone 1)
 **Decision:** `RawFrame.bytes` is an `Arc<[u8]>`; datagrams are fanned out on a **lossy**
