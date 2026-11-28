@@ -11,7 +11,8 @@ yanked = "deny"
 # Transitive unmaintained crates (no semver-safe upgrade in our graph yet). See Methodology.md D-019.
 ignore = [
     { id = "RUSTSEC-2025-0141", reason = "bincode 2.x unmaintained; only via nexosim (HIL). Await upstream; not a CVE (project halt)." },
-    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained; via spacepackets 0.17 (CCSDS). Await upstream; compile-time macro, no CVE." },
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained; via spacepackets 0.18 (CCSDS). Await upstream; compile-time macro, no CVE." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono soft-deprecated by its maintainer (recommends jiff); no CVE. Direct, and via ephemerust, sgp4 and spacepackets; follows Ephemerust's move to jiff." },
 ]
 
 [licenses]
