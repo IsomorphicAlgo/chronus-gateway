@@ -587,6 +587,9 @@ pub struct SecurityConfig {
     pub api_tokens_file: Option<PathBuf>,
     /// Browser origins (`scheme://host[:port]`) allowed to open the WebSocket, in addition to
     /// loopback pages. `["*"]` allows any origin (not recommended).
+    ///
+    /// Without API tokens, their hosts are also the only host names (besides `localhost` and IP
+    /// addresses) whose requests are answered, as a defence against DNS rebinding.
     pub allowed_origins: Vec<String>,
     /// Concurrent WebSocket clients allowed. Default **64**.
     pub max_ws_clients: usize,

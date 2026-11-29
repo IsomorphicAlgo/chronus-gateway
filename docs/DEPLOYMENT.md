@@ -54,6 +54,25 @@ How tokens are handled:
 address with no token configured. If an authenticating proxy is in front of it, say so
 explicitly with `security.allow_unauthenticated_remote = true`.
 
+**Host check when tokens are off** (from 1.0.0-rc.3). Without tokens, the browser's
+same-origin rule is what keeps other web sites from reading the API, and DNS rebinding gets
+around it: a hostile page re-points its own domain name at `127.0.0.1` and then reads the API
+through the operator's browser. Such requests always carry the attacker's name in `Host`, so
+with tokens off every route except `GET /health` answers only requests whose `Host` is:
+- an IP address (`127.0.0.1:8080`, `192.168.1.20:8080`, `[::1]:8080`);
+- `localhost`, or a name under `.localhost`;
+- the host of an entry in `security.allowed_origins` (`"*"` turns the check off).
+
+Anything else gets `403` with an explanation; the first refusal is logged. With tokens
+configured there is no `Host` check, since a rebinding page has no token. A proxy that forwards
+the public name (Caddy does by default; nginx sends `127.0.0.1:8080` unless told otherwise)
+needs that site in `allowed_origins`, or tokens:
+
+```toml
+[security]
+allowed_origins = ["https://ops.example.org"]
+```
+
 ### WebSocket origins and client cap
 
 Browsers let any web page open a WebSocket to any address, including one on the operator's
@@ -63,6 +82,8 @@ private network. So the gateway checks the `Origin` header:
 - **Refused with `403`:** everything else.
 
 At most `max_ws_clients` sockets can be open at once (default 64). Further connections get `503`.
+The stream is one-way, so a client may send at most 4 KiB per message or frame (pings and
+closes); a client that sends more is disconnected (from 1.0.0-rc.3).
 
 ```toml
 [security]
