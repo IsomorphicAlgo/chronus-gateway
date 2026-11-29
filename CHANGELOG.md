@@ -47,6 +47,11 @@ format, route, config key or CLI option changes.
   or frame and disconnects a client that sends more. The library default let any connected
   client make the gateway buffer up to 64 MiB per message, although the gateway never reads
   them. The public demo server already had a 1 KiB limit.
+- **TLE refresh keeps HTTPS across redirects.** Requires **Ephemerust 1.2.3** (was 1.1; the
+  lockfile moves from 1.1.0). With the `refresh` feature the gateway fetches element sets
+  through Ephemerust's HTTP client, which before 1.2.3 checked its HTTPS-only rule on the first
+  URL only, so a redirect could move the fetch to plain HTTP or to a local service. Propagation
+  results are unchanged: every co-validation and tolerance test passes as before.
 
 **Tests**
 - `security_ops_e2e`: the real binary refuses rebinding host names on REST and WebSocket routes

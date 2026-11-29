@@ -453,9 +453,9 @@ dependencies = [
 
 [[package]]
 name = "ephemerust"
-version = "1.1.0"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d52642b9eed97507e1d6665f84027c2c0585db1108cbf7825d4dfeb665895dc4"
+checksum = "fe110442c5a3bd9c037148ed046b89068cc386452b8c95dc8a512328adb90781"
 dependencies = [
  "chrono",
  "log",
