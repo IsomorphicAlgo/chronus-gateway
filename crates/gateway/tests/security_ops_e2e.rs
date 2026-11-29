@@ -4,6 +4,8 @@
 //!   `CG-138`) with exit code 2, without opening sockets;
 //! - API tokens, the WebSocket `Origin` check, the client cap and the UDP sender allow-list are
 //!   enforced over real sockets;
+//! - without tokens, requests addressed to an unknown host name are refused (DNS rebinding,
+//!   1.0.0-rc.3), and inbound WebSocket messages are size-limited;
 //! - `/metrics` serves Prometheus text;
 //! - a TLE file replaced while the gateway runs is reloaded, Earth orientation comes from an IERS
 //!   file, and `/status` shows the data age.
@@ -132,7 +134,7 @@ async fn start(dir: &Path, extra: &str) -> Gateway {
 async fn get(addr: SocketAddr, path: &str, token: Option<&str>) -> (u16, String) {
     let mut s = TcpStream::connect(addr).await.unwrap();
     let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
-    s.write_all(format!("GET {path} HTTP/1.0\r\nHost: x\r\n{auth}\r\n").as_bytes())
+    s.write_all(format!("GET {path} HTTP/1.0\r\nHost: {addr}\r\n{auth}\r\n").as_bytes())
         .await
         .unwrap();
     let mut buf = Vec::new();
@@ -167,6 +169,124 @@ async fn ws(
         Err(tokio_tungstenite::tungstenite::Error::Http(r)) => Err(r.status().as_u16()),
         Err(e) => panic!("unexpected WebSocket error: {e}"),
     }
+}
+
+/// `GET path` with an explicit `Host` header: (status code, body).
+async fn get_with_host(addr: SocketAddr, path: &str, host: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    s.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).await.unwrap();
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let code = text.split(' ').nth(1).unwrap().parse().unwrap();
+    let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+    (code, body)
+}
+
+#[tokio::test]
+async fn without_tokens_only_known_hosts_are_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let gw = start(
+        dir.path(),
+        "[security]\nallowed_origins = [\"https://ops.example.org\"]\n",
+    )
+    .await;
+    let port = gw.http.port();
+    let status = "/api/v1/chronus/status";
+
+    // What a DNS-rebinding page sends: the attacker's own name, now resolving to 127.0.0.1.
+    let (code, body) = get_with_host(gw.http, status, &format!("evil.example.com:{port}")).await;
+    assert_eq!(code, 403, "{body}");
+    assert!(body.contains("allowed_origins"), "{body}");
+    assert_eq!(
+        get_with_host(gw.http, "/api/v1/chronus/history", "127.0.0.1.nip.io")
+            .await
+            .0,
+        403
+    );
+    let mut req = format!("ws://{}/telemetry/openmct", gw.http)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("host", format!("evil.example.com:{port}").parse().unwrap());
+    match tokio_tungstenite::connect_async(req).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(r)) => assert_eq!(r.status(), 403),
+        other => panic!("the WebSocket must be refused too: {:?}", other.map(|_| ())),
+    }
+
+    // This computer, IP addresses and the configured site are answered; /health always is.
+    for host in [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        "192.168.1.20:8080".to_string(),
+        "ops.example.org".to_string(),
+    ] {
+        let (code, body) = get_with_host(gw.http, status, &host).await;
+        assert_eq!(code, 200, "{host}: {body}");
+    }
+    assert_eq!(
+        get_with_host(gw.http, "/health", "evil.example.com")
+            .await
+            .0,
+        200
+    );
+    assert!(
+        ws(&gw, None, None).await.is_ok(),
+        "a loopback client still connects"
+    );
+}
+
+#[tokio::test]
+async fn oversized_websocket_messages_close_only_that_client() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let dir = tempfile::tempdir().unwrap();
+    let tokens = dir.path().join("tokens.txt");
+    std::fs::write(&tokens, format!("{TOKEN}\n")).unwrap();
+    let gw = start(
+        dir.path(),
+        &format!("[security]\napi_tokens_file = {tokens:?}\nmax_ws_clients = 2\n"),
+    )
+    .await;
+
+    // Small control frames still work.
+    let mut ok = ws(&gw, Some(TOKEN), None).await.expect("connects");
+    ok.send(Message::Ping(b"hi".to_vec().into())).await.unwrap();
+    let pong = tokio::time::timeout(Duration::from_secs(5), ok.next())
+        .await
+        .expect("pong in time");
+    assert!(matches!(pong, Some(Ok(Message::Pong(_)))), "{pong:?}");
+
+    // 64 KiB from a client is refused: the gateway closes that connection.
+    let mut big = ws(&gw, Some(TOKEN), None).await.expect("connects");
+    big.send(Message::Text("x".repeat(64 * 1024).into()))
+        .await
+        .unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match big.next().await {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the oversized client must be disconnected");
+
+    // The other client and the gateway carry on.
+    ok.send(Message::Ping(b"again".to_vec().into()))
+        .await
+        .unwrap();
+    let pong = tokio::time::timeout(Duration::from_secs(5), ok.next())
+        .await
+        .expect("pong in time");
+    assert!(matches!(pong, Some(Ok(Message::Pong(_)))), "{pong:?}");
+    assert_eq!(get(gw.http, "/health", None).await.0, 200);
 }
 
 #[test]

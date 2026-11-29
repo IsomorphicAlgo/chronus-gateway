@@ -168,13 +168,42 @@ pub fn router(state: Arc<SharedGateway>) -> Router {
 }
 
 /// Rejects requests without a valid API token when tokens are configured (RFC 6750 bearer).
+///
+/// With tokens off, it instead refuses requests whose `Host` names a site this gateway was not
+/// told about ([`crate::security::host_allowed`]), which stops DNS-rebinding pages from
+/// reading the API through the operator's browser.
 async fn require_token(
     State(state): State<Arc<SharedGateway>>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     if !state.auth.is_enabled() {
-        return next.run(req).await;
+        let host = req
+            .headers()
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .or_else(|| req.uri().authority().map(|a| a.as_str()));
+        if crate::security::host_allowed(host, &state.station.security.allowed_origins) {
+            return next.run(req).await;
+        }
+        let host = host.unwrap_or_default().to_string();
+        let prior = state.security.host_rejected.fetch_add(1, Ordering::Relaxed);
+        if prior == 0 {
+            tracing::warn!(
+                host = %host,
+                path = req.uri().path(),
+                "request refused: unknown Host while API tokens are off \
+                 (further refusals are not logged)"
+            );
+        }
+        return bad_request(
+            StatusCode::FORBIDDEN,
+            format!("This gateway does not answer requests addressed to `{host}`."),
+            "API tokens are off, so only this computer's addresses, IP addresses and the sites in \
+             `security.allowed_origins` are answered (a defence against DNS rebinding). Add the \
+             site's origin (e.g. \"https://ops.example.org\") to `security.allowed_origins`, or \
+             configure API tokens.",
+        );
     }
     let header = req
         .headers()
@@ -463,6 +492,13 @@ async fn schema(Path(name): Path<String>) -> Response {
     }
 }
 
+/// Largest message or frame a telemetry WebSocket client may send, in bytes.
+///
+/// The stream is one-way: clients only send control frames (ping, close), and the gateway
+/// ignores everything else. Without a limit the WebSocket library buffers up to 64 MiB per
+/// message before the gateway sees it; anything over this closes that client's connection.
+const MAX_WS_INBOUND_BYTES: usize = 4 * 1024;
+
 /// Releases a WebSocket slot when dropped (also when the upgrade never completes).
 struct WsSlot(Arc<SharedGateway>);
 
@@ -507,10 +543,12 @@ async fn openmct_ws(
             "Try again later, or raise `security.max_ws_clients`.",
         );
     }
-    ws.on_upgrade(move |socket| async move {
-        let _slot = slot;
-        handle_openmct_socket(socket, state).await;
-    })
+    ws.max_message_size(MAX_WS_INBOUND_BYTES)
+        .max_frame_size(MAX_WS_INBOUND_BYTES)
+        .on_upgrade(move |socket| async move {
+            let _slot = slot;
+            handle_openmct_socket(socket, state).await;
+        })
 }
 
 async fn handle_openmct_socket(mut socket: WebSocket, state: Arc<SharedGateway>) {

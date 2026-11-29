@@ -309,6 +309,51 @@ pub fn origin_allowed(origin: Option<&str>, allowed: &[String]) -> bool {
         .any(|a| a == o)
 }
 
+/// Whether a request for `host` (its `Host` header) may be answered while API tokens are off.
+///
+/// Without tokens, the browser's same-origin rule is what keeps other web sites from reading
+/// the API, and DNS rebinding gets around it: a hostile site re-points its own name at this
+/// computer, and its page's requests then arrive with that name in `Host`. Allowed:
+///
+/// - no `Host` (HTTP/1.0 scripts; browsers always send one);
+/// - an IP address, which DNS rebinding cannot produce;
+/// - `localhost` and names under `.localhost`;
+/// - the host of an entry in `allowed` (`security.allowed_origins`); `"*"` allows any host.
+///
+/// Ports are ignored: a rebinding attack cannot choose the host name it arrives with, only the
+/// port.
+pub(crate) fn host_allowed(host: Option<&str>, allowed: &[String]) -> bool {
+    let Some(host) = host else {
+        return true;
+    };
+    if allowed.iter().any(|a| a == "*") {
+        return true;
+    }
+    let host = host.trim().to_ascii_lowercase();
+    if host.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let bare = if let Some(v6) = host.strip_prefix('[') {
+        v6.split_once(']').map_or(v6, |(h, _)| h)
+    } else {
+        match host.rsplit_once(':') {
+            Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
+            _ => host.as_str(),
+        }
+    };
+    let bare = bare.strip_suffix('.').unwrap_or(bare);
+    if bare.is_empty() {
+        return false;
+    }
+    if bare.parse::<IpAddr>().is_ok() || bare == "localhost" || bare.ends_with(".localhost") {
+        return true;
+    }
+    allowed
+        .iter()
+        .filter_map(|a| normalize_origin(a))
+        .any(|a| origin_host(&a) == Some(bare))
+}
+
 /// Security counters (exposed as `security` in `GET /api/v1/chronus/metrics`).
 #[derive(Debug, Default)]
 #[non_exhaustive]
@@ -325,6 +370,8 @@ pub struct SecurityStats {
     pub rf_rejected: AtomicU64,
     /// WebSocket slots in use (reserved before the upgrade completes).
     pub(crate) ws_slots: AtomicU64,
+    /// Requests refused by the `Host` check while tokens are off (only the first is logged).
+    pub(crate) host_rejected: AtomicU64,
 }
 
 /// Serializable [`SecurityStats`] snapshot.
@@ -545,6 +592,46 @@ mod tests {
             !origin_allowed(Some("https://ops.example.org:444"), &listed),
             "port matters"
         );
+    }
+
+    #[test]
+    fn hosts_answered_without_tokens() {
+        let none: Vec<String> = Vec::new();
+        for ok in [
+            None,
+            Some("127.0.0.1:8080"),
+            Some("127.0.0.1"),
+            Some("[::1]:8080"),
+            Some("::1"),
+            Some("10.0.0.5:8080"),
+            Some("[fe80::1]"),
+            Some("localhost:8080"),
+            Some("LOCALHOST"),
+            Some("localhost."),
+            Some("gateway.localhost:8080"),
+        ] {
+            assert!(host_allowed(ok, &none), "{ok:?}");
+        }
+        // DNS rebinding arrives with the attacker's name.
+        for bad in [
+            Some("evil.example.com:8080"),
+            Some("evil.example.com"),
+            Some("127.0.0.1.nip.io:8080"),
+            Some("localhost.evil.example.com"),
+            Some("x"),
+            Some(""),
+            Some(":8080"),
+        ] {
+            assert!(!host_allowed(bad, &none), "{bad:?}");
+        }
+
+        let listed = vec!["https://ops.example.org".to_string()];
+        assert!(host_allowed(Some("ops.example.org"), &listed));
+        assert!(host_allowed(Some("OPS.example.org:443"), &listed));
+        assert!(host_allowed(Some("ops.example.org."), &listed));
+        assert!(!host_allowed(Some("ops.example.org.evil.com"), &listed));
+        assert!(!host_allowed(Some("evil.example.com"), &listed));
+        assert!(host_allowed(Some("evil.example.com"), &["*".to_string()]));
     }
 
     #[test]

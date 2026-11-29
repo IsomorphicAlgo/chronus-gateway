@@ -28,6 +28,37 @@ During `0.x` (up to 0.6.0) the **minor** version marked breaking changes.
 
 ## Unreleased
 
+## 1.0.0-rc.3 — 2026-11-28
+
+Two security fixes for the HTTP/WebSocket API (Methodology D-059). No public library item, wire
+format, route, config key or CLI option changes.
+
+**Security**
+- **DNS rebinding with tokens off.** In the loopback, no-token mode, a hostile web page could
+  re-point its own domain name at 127.0.0.1 and read `/api/v1/chronus/status`, `/history` and
+  the other REST routes through the operator's browser. With tokens off, the gateway now answers
+  only requests addressed to an IP address, `localhost`, or a site in `security.allowed_origins`;
+  others get `403` with the fix. `/health` is unchanged, and so is everything when tokens are
+  configured.
+  - **Check your setup** if you run without tokens behind a proxy that forwards the public host
+    name (Caddy does by default): add the site, e.g. `"https://ops.example.org"`, to
+    `security.allowed_origins`, or configure tokens. `docs/DEPLOYMENT.md` explains the check.
+- **WebSocket message limit.** `/telemetry/openmct` now accepts at most 4 KiB per inbound message
+  or frame and disconnects a client that sends more. The library default let any connected
+  client make the gateway buffer up to 64 MiB per message, although the gateway never reads
+  them. The public demo server already had a 1 KiB limit.
+- **TLE refresh keeps HTTPS across redirects.** Requires **Ephemerust 1.2.3** (was 1.1; the
+  lockfile moves from 1.1.0). With the `refresh` feature the gateway fetches element sets
+  through Ephemerust's HTTP client, which before 1.2.3 checked its HTTPS-only rule on the first
+  URL only, so a redirect could move the fetch to plain HTTP or to a local service. Propagation
+  results are unchanged: every co-validation and tolerance test passes as before.
+
+**Tests**
+- `security_ops_e2e`: the real binary refuses rebinding host names on REST and WebSocket routes
+  and still answers loopback, IP and listed hosts; a 64 KiB client message disconnects that
+  client while another keeps working. Both fail on rc.2.
+- Test helpers now send the real `Host` instead of a placeholder.
+
 ## 1.0.0-rc.2 — 2026-11-28
 
 Build and supply-chain fixes only. The library API, wire formats, routes, configuration and CLI

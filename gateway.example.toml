@@ -55,7 +55,9 @@ http_bind = "127.0.0.1:8080"
 # [security]
 # api_tokens_file = "/etc/chronus/api_tokens"   # one token per line; `chronus-gateway --generate-token`
 #                                                # (or the CHRONUS_API_TOKENS environment variable)
-# allowed_origins = ["https://ops.example.org"] # web pages (besides this computer's) allowed to open the WebSocket
+# allowed_origins = ["https://ops.example.org"] # web pages (besides this computer's) allowed to open the WebSocket;
+#                                                # without tokens, also the only host names answered besides
+#                                                # localhost and IP addresses (DNS-rebinding defence)
 # max_ws_clients = 64                           # concurrent WebSocket clients
 # allow_unauthenticated_remote = false          # true only behind a proxy that authenticates
 # udp_allowed_sources = ["192.168.10.20"]       # who may send telemetry (IPs or CIDR)

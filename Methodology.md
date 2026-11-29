@@ -1132,6 +1132,30 @@ nothing else. The version becomes **1.0.0-rc.1**. `CHANGELOG.md` states the 1.x 
 last moment to shield them for free.
 **Gate CV-5:** implemented since 0.3.0; approved by the owner on 2026-11-07.
 
+### D-059 — Inbound WebSocket limit and a Host check without tokens (1.0.0-rc.3)
+**Decision:**
+- `/telemetry/openmct` accepts at most **4 KiB** per inbound message or frame; a client that
+  sends more is disconnected.
+- With API tokens **off**, every protected route answers only requests whose `Host` is an IP
+  address, `localhost` / `*.localhost`, or the host of an entry in `security.allowed_origins`
+  (`"*"` disables the check). Others get `403` with a fix; the first is logged. `/health` is
+  not checked. With tokens on there is no Host check.
+
+**Why:** the stream is one-way, yet the WebSocket library's default let a client make the
+gateway buffer 64 MiB per message. And the loopback, no-token mode that the bind policy allows
+was open to DNS rebinding: a hostile page that re-points its own name at 127.0.0.1 could read
+`/status` and `/history` through the operator's browser. The WebSocket was already safe (its
+`Origin` is the attacker's site); the REST routes were not. Rebinding always arrives with the
+attacker's name in `Host`, and it can never produce an IP literal, so IPs stay allowed.
+**Alternatives:** a new `security.allowed_hosts` key (rejected for now: a new config key during
+the rc, and the sites an operator would list are the ones already in `allowed_origins`);
+checking `Origin` on REST routes (browsers omit it on same-origin GETs, which is what a rebound
+page makes).
+**API:** no public item changes. `host_allowed` is crate-private; the refusal counter is a
+crate-private field of the `#[non_exhaustive]` `SecurityStats`, so it is not in the metrics
+JSON yet (a candidate for 1.1). Behaviour changes for one setup: tokens off behind a proxy that
+forwards the public host name (Caddy's default) now needs that site in `allowed_origins`.
+
 ## Open decisions (to resolve as milestones land)
 
 - **OD-E — Multi-node / rack-scale co-simulation.** Backlog beyond the M7 laptop scope.
